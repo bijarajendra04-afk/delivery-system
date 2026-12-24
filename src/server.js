@@ -1,0 +1,79 @@
+try { process.loadEnvFile(); } catch {} // reads .env if present
+const express = require('express');
+const crypto = require('crypto');
+const tms = require('./tms');
+const agent = require('./agent');
+const { db, save, log } = require('./store');
+const app = express();
+app.use(express.json());
+app.use(express.static('public'));
+
+function open(ndr, key) {
+  if (db.optouts[ndr.awb]) return null;
+  const { c, text } = agent.start(ndr);
+  const id = crypto.randomUUID();
+  const chat = db.chats[id] = { c, key, created: Date.now(), timeline: [] };
+  log(chat, 'agent', text);
+  return { id, text };
+}
+if (process.env.ENABLE_EVAL === 'true') {
+  app.post('/api/eval/conversations', async (req, res) => {
+    try {
+      const { awb, tms_api_key: key } = req.body;
+      const r = await tms.call(key, 'GET', `/v1/ndr?awb=${encodeURIComponent(awb)}`);
+      const ndr = (r.data || r.items || r.events || [r])[0];
+      if (!ndr) return res.status(404).json({ error: 'no NDR' });
+      const o = open({ ...ndr, awb }, key);
+      res.json({ conversation_id: o?.id || null, messages: o ? [{ text: o.text }] : [] });
+    } catch (e) { res.status(502).json({ error: e.message }); }
+  });
+  // Chat page helper: creates a test failed delivery in the sandbox
+  app.post('/api/demo/ndr', async (req, res) => {
+    try {
+      const r = await tms.call(req.body.tms_api_key, 'POST', '/v1/sandbox/ndr', { reason_code: req.body.reason_code, customer_name: `Test ${Date.now()}` });
+      res.json({ awb: r.awb || r.data?.awb || r.ndr?.awb || null });
+    } catch (e) { res.status(502).json({ error: e.message }); }
+  });
+  app.post('/api/eval/conversations/:id/messages', async (req, res) => {
+    const chat = db.chats[req.params.id];
+    if (!chat) return res.status(404).json({ error: 'unknown conversation' });
+    const text = String(req.body.text || '');
+    log(chat, 'customer', text);
+    chat.replied = true;
+    if (chat.human) return res.json({ messages: [] });
+    let out;
+    try { out = await agent.reply(chat.c, chat.key, text); }
+    catch (e) { log(chat, 'system', e.message); out = 'Our system is busy. Please send that again.'; }
+    if (chat.c.outcome) chat.closedAt ||= Date.now();
+    if (chat.c.outcome === 'opt-out') db.optouts[chat.c.awb] = true;
+    log(chat, 'agent', out);
+    res.json({ messages: [{ text: out }] });
+  });
+}
+// One reminder after an hour of silence, then hand to the ops team
+setInterval(() => {
+  for (const chat of Object.values(db.chats)) {
+    if (chat.replied || chat.human) continue;
+    if (!chat.reminded && Date.now() - chat.created > 36e5) {
+      chat.reminded = Date.now();
+      log(chat, 'agent', 'Reminder: ' + chat.timeline[0].text);
+    } else if (chat.reminded && Date.now() - chat.reminded > 36e5) {
+      chat.human = true;
+      log(chat, 'system', 'No reply: handed to ops');
+    }
+  }
+}, 60000);
+// Pick up new failures automatically
+if (process.env.POLL_KEY) {
+  const poll = async () => {
+    try {
+      const seen = new Set(Object.values(db.chats).map(x => x.c.awb));
+      for (const n of await tms.allNdr(process.env.POLL_KEY))
+        if (!seen.has(n.awb)) { seen.add(n.awb); open(n, process.env.POLL_KEY); }
+      save();
+    } catch (e) { console.log('poll failed', e.message); }
+    setTimeout(poll, 300000);
+  };
+  poll();
+}
+app.listen(process.env.PORT || 3000, () => console.log('running'));

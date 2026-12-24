@@ -1,0 +1,1 @@
+{"name":"ndr-rescue","version":"0.1.0","scripts":{"start":"node src/server.js","test":"node --test"},"engines":{"node":">=20"},"dependencies":{"express":"^4.21.0"}}

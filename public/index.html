@@ -1,0 +1,48 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>:root{color-scheme:light dark;--bg:#eef2f1;--card:#fff;--ink:#17201d;--me:#d7f7c8;--brand:#0f766e}@media(prefers-color-scheme:dark){:root{--bg:#0d1412;--card:#1a2421;--ink:#e8efec;--me:#1f4d3a}}*{box-sizing:border-box}body{margin:0 auto;padding:12px;max-width:760px;font:15px system-ui;background:var(--bg);color:var(--ink)}h1{font-size:18px;background:var(--brand);color:#fff;padding:14px;border-radius:12px}input,select,button{font:inherit;padding:10px;border-radius:10px;border:1px solid #8886;background:var(--card);color:var(--ink)}button{cursor:pointer}button:hover{border-color:var(--brand)}button.main{background:var(--brand);color:#fff}.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.row input{flex:1;min-width:140px}.box{height:48vh;overflow-y:auto;background:var(--card);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}.b{padding:9px 13px;border-radius:14px;max-width:80%;background:var(--bg);align-self:flex-start;white-space:pre-wrap}.me{align-self:flex-end;background:var(--me)}</style>
+<title>NDR Rescue chat</title><h1>NDR Rescue · test chat</h1>
+<div class="row"><input id="key" type="password" placeholder="TMS key"></div>
+<div class="row"><select id="reason"><option>CUSTOMER_NOT_REACHABLE</option><option>ADDRESS_ISSUE</option><option>CUSTOMER_REFUSED</option><option>COD_NOT_READY</option><option>FUTURE_DELIVERY_REQUESTED</option></select><button id="make">New test delivery</button></div>
+<div class="row"><input id="awb" placeholder="AWB"><button id="go" class="main">Start chat</button></div>
+<div id="log" class="box"></div><div id="chips" class="row"></div>
+<div class="row"><input id="msg" placeholder="Type a reply and press Enter"><button id="send" class="main">Send</button></div>
+<script>
+let id;
+key.value = localStorage.getItem('key') || '';
+function add(text, me) {
+  const d = document.createElement('div'); d.className = me ? 'b me' : 'b'; d.textContent = text;
+  log.append(d); log.scrollTop = log.scrollHeight; return d;
+}
+async function post(url, body) {
+  localStorage.setItem('key', key.value);
+  const wait = add('…');
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await r.json();
+    if (data.error) add('Error: ' + data.error);
+    return data;
+  } catch { add('Could not reach the server'); return {}; }
+  finally { wait.remove(); }
+}
+const show = d => (d.messages || []).forEach(m => add(m.text));
+make.onclick = async () => {
+  const d = await post('/api/demo/ndr', { tms_api_key: key.value, reason_code: reason.value });
+  if (d.awb) { awb.value = d.awb; add('Test delivery created. Press Start chat.'); }
+  else if (!d.error) add('Created, but no AWB found in the reply');
+};
+go.onclick = async () => {
+  log.replaceChildren();
+  const d = await post('/api/eval/conversations', { awb: awb.value, tms_api_key: key.value });
+  id = d.conversation_id; show(d);
+};
+async function say(text) {
+  if (!text.trim()) return;
+  if (!id) return add('Press Start chat first');
+  add(text, true); msg.value = '';
+  show(await post(`/api/eval/conversations/${id}/messages`, { text }));
+}
+send.onclick = () => say(msg.value);
+msg.onkeydown = e => { if (e.key === 'Enter') say(msg.value); };
+for (const t of ['kal shaam', 'tomorrow morning', 'haan', 'yes', 'no', 'cancel', 'prepaid', 'STOP']) {
+  const b = document.createElement('button'); b.textContent = t; b.onclick = () => say(t); chips.append(b);
+}
+</script>
