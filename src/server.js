@@ -34,16 +34,25 @@ if (process.env.ENABLE_EVAL === 'true') {
       res.json({ awb: r.awb || r.data?.awb || r.ndr?.awb || null });
     } catch (e) { res.status(502).json({ error: e.message }); }
   });
+  // Human replies and reminders for the chat page
+  app.get('/api/chat/:id/updates', (req, res) => {
+    const chat = db.chats[req.params.id];
+    if (!chat) return res.sendStatus(404);
+    res.json(chat.timeline.filter(e => ['human', 'reminder'].includes(e.who) && e.at > +req.query.after));
+  });
   app.post('/api/eval/conversations/:id/messages', async (req, res) => {
     const chat = db.chats[req.params.id];
     if (!chat) return res.status(404).json({ error: 'unknown conversation' });
     const text = String(req.body.text || '');
     log(chat, 'customer', text);
     chat.replied = true;
-    if (chat.human) return res.json({ messages: [] });
+    // STOP must work even while a human has the chat
+    if (chat.human && !/^\s*(stop|unsubscribe)\b/i.test(text)) return res.json({ messages: [] });
+    const before = chat.c.writes?.length || 0;
     let out;
     try { out = await agent.reply(chat.c, chat.key, text); }
     catch (e) { log(chat, 'system', e.message); out = 'Our system is busy. Please send that again.'; }
+    for (const w of (chat.c.writes || []).slice(before)) log(chat, 'tms', `write-back ok: ${w}`);
     if (chat.c.outcome) chat.closedAt ||= Date.now();
     if (chat.c.outcome === 'opt-out') db.optouts[chat.c.awb] = true;
     log(chat, 'agent', out);
@@ -56,7 +65,7 @@ setInterval(() => {
     if (chat.replied || chat.human) continue;
     if (!chat.reminded && Date.now() - chat.created > 36e5) {
       chat.reminded = Date.now();
-      log(chat, 'agent', 'Reminder: ' + chat.timeline[0].text);
+      log(chat, 'reminder', 'Reminder: ' + chat.timeline[0].text);
     } else if (chat.reminded && Date.now() - chat.reminded > 36e5) {
       chat.human = true;
       log(chat, 'system', 'No reply: handed to ops');
@@ -76,4 +85,5 @@ if (process.env.POLL_KEY) {
   };
   poll();
 }
+require('./ops')(app);
 app.listen(process.env.PORT || 3000, () => console.log('running'));

@@ -6,7 +6,19 @@
 <div id="log" class="box"></div><div id="chips" class="row"></div>
 <div class="row"><input id="msg" placeholder="Type a reply and press Enter"><button id="send" class="main">Send</button></div>
 <script>
-let id;
+let id, seen = 0;
+setInterval(async () => {
+  if (!id) return;
+  const chat = id;
+  try {
+    const r = await fetch(`/api/chat/${chat}/updates?after=${seen}`);
+    if (!r.ok) return;
+    for (const e of await r.json()) if (chat === id && e.at > seen) {
+      seen = e.at;
+      add((e.who === 'human' ? 'Support team: ' : '') + e.text);
+    }
+  } catch {}
+}, 3000);
 key.value = localStorage.getItem('key') || '';
 function add(text, me) {
   const d = document.createElement('div'); d.className = me ? 'b me' : 'b'; d.textContent = text;
@@ -32,7 +44,7 @@ make.onclick = async () => {
 go.onclick = async () => {
   log.replaceChildren();
   const d = await post('/api/eval/conversations', { awb: awb.value, tms_api_key: key.value });
-  id = d.conversation_id; show(d);
+  id = d.conversation_id; seen = 0; show(d);
 };
 async function say(text) {
   if (!text.trim()) return;

@@ -55,11 +55,14 @@ function start(ndr) {
 async function reply(c, key, text) {
   c.lang = detect(text, c.lang);
   const s = text.toLowerCase().trim(), t = T[c.lang], url = `/v1/shipments/${c.awb}`;
-  const write = (action, body) => tms.call(key, 'POST', `${url}/${action}`, body);
+  const write = async (action, body) => {
+    await tms.call(key, 'POST', `${url}/${action}`, body);
+    (c.writes ||= []).push(action); // for the timeline
+  };
   const ask = (action, body, label) => { c.pending = { action, body }; return t.confirm + label; };
   if (/^(stop|unsubscribe)\b/.test(s)) { await write('opt-out', {}); c.closed = true; c.outcome = 'opt-out'; return t.stop; }
   if (c.closed) return t.bye;
-  if (/\b(idiots?|stupid|useless|fuck\w*|chutiya|bakwas|pagal|bekaar)\b|go to hell|worst company|बेकार|परेशान मत|பயனற்ற|தொல்லை/.test(s)) { c.closed = true; c.outcome = 'abuse'; return t.abuse; }
+  if (/\b(idiots?|stupid|useless|fuck\w*|chutiya|bakwas|pagal|bekaar|asshole|bastard|bitch|moron|madarchod|bhenchod|bsdk|gandu|kamina|kamine|harami|saala|loosu|muttal)\b|मादरचोद|भेनचोद|कमीन|हरामी|गधे|முட்டாள்|நாயே|go to hell|worst company|बेकार|परेशान मत|பயனற்ற|தொல்லை/.test(s)) { c.closed = true; c.outcome = 'abuse'; return t.abuse; }
   if (/discount|refund|छूट|रिफ़ंड|தள்ளுபடி/.test(s)) return t.nopromise + t[c.type];
   if (c.pending && /^(yes|y|haan|ha|ok|okay|aama|हाँ|हां|ஆம்)([\s,.!]|$)/.test(s)) {
     await write(c.pending.action, c.pending.body);

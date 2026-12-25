@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>:root{color-scheme:light dark;--bg:#eef2f1;--card:#fff;--ink:#17201d;--me:#d7f7c8;--brand:#0f766e}@media(prefers-color-scheme:dark){:root{--bg:#0d1412;--card:#1a2421;--ink:#e8efec;--me:#1f4d3a}}*{box-sizing:border-box}body{margin:0 auto;padding:12px;max-width:760px;font:15px system-ui;background:var(--bg);color:var(--ink)}h1{font-size:18px;background:var(--brand);color:#fff;padding:14px;border-radius:12px}input,select,button{font:inherit;padding:10px;border-radius:10px;border:1px solid #8886;background:var(--card);color:var(--ink)}button{cursor:pointer}button:hover{border-color:var(--brand)}button.main{background:var(--brand);color:#fff}.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.row input{flex:1;min-width:140px}.box{height:48vh;overflow-y:auto;background:var(--card);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}.b{padding:9px 13px;border-radius:14px;max-width:80%;background:var(--bg);align-self:flex-start;white-space:pre-wrap}.me{align-self:flex-end;background:var(--me)}</style>
+<title>Ops console</title><h1>NDR Rescue · ops console</h1>
+<div class="row"><input id="tok" type="password" placeholder="Ops token"><select id="f"><option value="">all</option><option>open</option><option>human</option><option>reattempt</option><option>address</option><option>payment-mode</option><option>rto</option><option>opt-out</option><option>abuse</option></select><button id="go" class="main">Load</button></div>
+<div id="m" class="row"></div><div id="list" class="row"></div><div id="view" class="box"></div>
+<div class="row"><input id="txt" placeholder="Reply as a human"><button id="take" class="main">Take over / send</button></div>
+<script>
+let sel, timer;
+const h = () => ({ 'x-ops-token': tok.value, 'Content-Type': 'application/json' });
+const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; e.className = cls || ''; return e; };
+async function load() {
+  const r = await fetch('/api/ops', { headers: h() });
+  if (!r.ok) return m.textContent = 'Wrong token';
+  const d = await r.json();
+  m.replaceChildren(...Object.entries(d.metrics).map(([k, v]) => el('div', `${k.replaceAll('_', ' ')}: ${v}`, 'b')));
+  list.replaceChildren(...d.list.filter(x => !f.value || x.status === f.value).map(x => {
+    const b = el('button', `${x.awb} · ${x.type} · ${x.status}`, x.id === sel ? 'main' : '');
+    b.onclick = () => { sel = x.id; load(); };
+    return b;
+  }));
+  const chat = d.list.find(x => x.id === sel);
+  view.replaceChildren(...(chat?.timeline || []).map(e => el('div', `${e.who} · ${new Date(e.at).toLocaleTimeString()}\n${e.text}`, e.who === 'customer' ? 'b' : 'b me')));
+}
+go.onclick = () => { load(); clearInterval(timer); timer = setInterval(load, 5000); };
+f.onchange = load;
+take.onclick = async () => {
+  if (!sel) return;
+  await fetch('/api/ops/' + sel, { method: 'POST', headers: h(), body: JSON.stringify({ text: txt.value }) });
+  txt.value = ''; load();
+};
+</script>
