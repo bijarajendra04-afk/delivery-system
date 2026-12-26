@@ -25,7 +25,9 @@ function open(ndr, key) {
 if (process.env.ENABLE_EVAL === 'true') {
   app.post('/api/eval/conversations', async (req, res) => {
     try {
-      const { awb, tms_api_key: key } = req.body;
+      const { awb: raw, tms_api_key: key } = req.body;
+      const awb = String(raw || '').trim();
+      if (!awb) return res.status(400).json({ error: 'AWB is empty' });
       const r = await tms.call(key, 'GET', `/v1/ndr?awb=${encodeURIComponent(awb)}`);
       const ndr = (r.data || r.items || r.events || [r])[0];
       if (!ndr) return res.status(404).json({ error: 'no NDR' });
@@ -37,7 +39,8 @@ if (process.env.ENABLE_EVAL === 'true') {
   app.post('/api/demo/ndr', async (req, res) => {
     try {
       const r = await tms.call(req.body.tms_api_key, 'POST', '/v1/sandbox/ndr', { reason_code: req.body.reason_code, customer_name: `Test ${Date.now()}` });
-      res.json({ awb: r.awb || r.data?.awb || r.ndr?.awb || null });
+      // The AWB can be nested anywhere in the reply
+      res.json({ awb: JSON.stringify(r).match(/"awb":"([^"]+)"/)?.[1] || null });
     } catch (e) { res.status(502).json({ error: e.message }); }
   });
   // Human replies and reminders for the chat page
