@@ -1,4 +1,29 @@
-# NDR Rescue
-`npm install`, `npm test`, then `npm start` with the variables in `.env.example` set in your shell or host.
-Chat: `/` . Ops console: `/ops.html`.
-Limits: keyword-based language understanding (accuracy: `node eval/run.js <samples.jsonl>`, fake TMS); data kept in a local file; reminder is logged in the chat timeline only.
+# Dellivery NDR Rescue
+Chat agent that rescues failed cash-on-delivery shipments and writes the result back to the TMS.
+
+**Live:** https://delivery-system-2663.onrender.com/ (ops console: `/ops.html`)
+
+## How it works
+NDR event → agent (`src/agent.js`) → web chat → TMS write-back (`src/tms.js`) → ops console (`src/ops.js`).
+Rules read replies first. If they fail, `src/ai.js` asks an AI model (Groq, `openai/gpt-oss-20b`) for the meaning only.
+
+## Run
+Needs Node 20.12+. `npm install`, copy `.env.example` to `.env`, then `npm start`.
+
+| Variable | Purpose |
+|---|---|
+| `ENABLE_EVAL` | `true` enables the chat and test hooks |
+| `OPS_TOKEN` | Ops console password |
+| `AI_API_KEY` | Optional; without it only rules are used |
+| `TMS_URL` | TMS address |
+| `POLL_KEY` | Optional; picks up new NDRs automatically |
+
+## Test
+`npm test` (agent and AI fallback, with a fake TMS and AI).
+`node eval/run.js <sample_conversations.jsonl>`: 300/300 on the pilot samples. The rules were tuned on these, so expect lower on new messages.
+
+## Known limits
+- Data is kept in a local file and can be lost on free hosting.
+- Retries, rate limiting and pagination have no automated tests.
+- Reminder is sent only if the customer never replied.
+- No per-brand settings, cost tracking or voice call.
