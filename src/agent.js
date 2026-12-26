@@ -1,6 +1,8 @@
 // Rule-based agent. Nothing is written until the customer says yes.
 const tms = require('./tms');
 const ai = require('./ai');
+const brands = require('../config/brands.json');
+const HANDOFF = { en:'I am passing this chat to our support team.', hi:'Aapki chat support team ko de rahe hain.', ta:'Ungal chat-ai support team-ku anuppugirom.', hiD:'आपकी चैट सपोर्ट टीम को दे रहे हैं।', taS:'உங்கள் உரையாடலை உதவிக் குழுவிடம் ஒப்படைக்கிறோம்.' };
 const T = {
  en: { unreachable:'We could not deliver your order. When should we retry? (tomorrow / day after + morning / afternoon / evening)', address:'We could not find your address. Send: house & street, landmark, city, pincode', refused:'Your delivery was not accepted. Send a day and time to retry, PREPAID, or CANCEL.', confirm:'Please confirm (YES/NO): ', done:'Done, your request is saved.', again:'Sorry, I did not get that. ', stop:'You will not get more messages.', bye:'Understood. This chat is closed.', pin:'We cannot deliver to that pincode. Please send another.', abuse:'Sorry for the trouble. Closing this chat now.' },
  hi: { unreachable:'Aapka order deliver nahi ho paya. Dobara kab bhejein? (kal / parso + subah / dopahar / shaam)', address:'Address nahi mila. Bhejiye: ghar aur gali, landmark, city, pincode', refused:'Delivery accept nahi hui. Din aur time, PREPAID, ya CANCEL likhein.', confirm:'Confirm karein (YES/NO): ', done:'Ho gaya, request save ho gayi.', again:'Samajh nahi aaya. ', stop:'Ab message nahi aayenge.', bye:'Theek hai. Chat band hai.', pin:'Is pincode par delivery nahi hoti. Doosra bhejiye.', abuse:'Pareshani ke liye maafi. Chat band kar rahe hain.' },
@@ -50,17 +52,23 @@ const langOf = l => /^ta|tamil/i.test(l) ? 'ta' : /^hi|hindi|hinglish/i.test(l) 
 function start(ndr) {
   const r = String(ndr.reason_code || '').toLowerCase();
   const type = /address/.test(r) ? 'address' : /refus|order/.test(r) ? 'refused' : /cod/.test(r) ? 'cod' : 'unreachable';
-  const lang = langOf(ndr.language || '');
-  return { c: { awb: ndr.awb, city: ndr.address?.city || ndr.city || '', type, lang, pending: null, closed: false, outcome: null }, text: T[lang][type] };
+  const brand = { ...brands.default, ...brands[ndr.brand] };
+  let lang = langOf(ndr.language || ndr.customer?.preferred_language || '');
+  if (!brand.languages.includes(lang)) lang = brand.languages[0];
+  return { c: { awb: ndr.awb, brand: ndr.brand || '', allowed: brand.actions, misses: 0, city: ndr.address?.city || ndr.city || '', type, lang, pending: null, closed: false, outcome: null }, text: brand.greeting + T[lang][type] };
 }
 async function reply(c, key, text, aiUsed = false) {
-  c.lang = detect(text, c.lang);
+  const detected = detect(text, c.lang);
+  if ((brands[c.brand]?.languages || brands.default.languages).includes(detected)) c.lang = detected;
   const s = text.toLowerCase().trim(), t = T[c.lang], url = `/v1/shipments/${c.awb}`;
   const write = async (action, body) => {
     await tms.call(key, 'POST', `${url}/${action}`, body);
     (c.writes ||= []).push(action); // for the timeline
   };
-  const ask = (action, body, label) => { c.pending = { action, body }; return t.confirm + label; };
+  const ask = (action, body, label) => {
+    if (c.allowed && !c.allowed.includes(action)) { c.handoff = true; return HANDOFF[c.lang]; }
+    c.misses = 0; c.pending = { action, body }; return t.confirm + label;
+  };
   if (/^(stop|unsubscribe)\b/.test(s)) { await write('opt-out', {}); c.closed = true; c.outcome = 'opt-out'; return t.stop; }
   if (c.closed) return t.bye;
   if (/\b(idiots?|stupid|useless|fuck\w*|chutiya|bakwas|pagal|bekaar|asshole|bastard|bitch|moron|madarchod|bhenchod|bsdk|gandu|kamina|kamine|harami|saala|loosu|muttal)\b|मादरचोद|भेनचोद|कमीन|हरामी|गधे|முட்டாள்|நாயே|go to hell|worst company|बेकार|परेशान मत|பயனற்ற|தொல்லை/.test(s)) { c.closed = true; c.outcome = 'abuse'; return t.abuse; }
@@ -111,7 +119,7 @@ async function reply(c, key, text, aiUsed = false) {
     if (date === toDate(0) && ist(0).getUTCHours() >= { morning: 12, afternoon: 17, evening: 21 }[slot]) {
       c.when = null; return t.again + t[c.type];
     }
-    return ask('reattempt', { date, slot, note: 'via chat' }, `${date}, ${slot}`);
+    return ask('reattempt', { date, slot, note: 'via chat' }, `${date} (${new Date(date).toUTCString().slice(0, 3)}), ${slot}`);
   }
   // Rules did not understand: ask the AI (never with address details)
   if (!aiUsed && !(c.type === 'address' && /[\d,]/.test(text))) {
@@ -120,6 +128,9 @@ async function reply(c, key, text, aiUsed = false) {
     const words = answer && ai.canonical(answer);
     if (words) return reply(c, key, words, true);
   }
+  // Two misunderstandings in a row: give the chat to a person
+  c.misses = (c.misses || 0) + 1;
+  if (c.misses >= 2) { c.handoff = true; return HANDOFF[c.lang]; }
   return t.again + t[c.type];
 }
 module.exports = { start, reply, parseSlot };

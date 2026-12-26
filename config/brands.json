@@ -1,0 +1,5 @@
+{
+  "default": { "greeting": "", "actions": ["reattempt", "address", "payment-mode", "rto"], "languages": ["en", "hi", "ta", "hiD", "taS"] },
+  "Bewakoof": { "greeting": "Hey! " },
+  "Wakefit": { "greeting": "Hello, this is about your Wakefit order. " }
+}

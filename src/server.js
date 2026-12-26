@@ -13,6 +13,13 @@ const person = ndr => {
   const phone = ndr.customer?.phone || ndr.customer_phone || ndr.phone;
   return phone ? crypto.createHash('sha256').update(String(phone)).digest('hex') : ndr.awb;
 };
+// Find the delivery record wherever it sits in the TMS reply
+function findNdr(o, awb) {
+  if (!o || typeof o !== 'object') return null;
+  if (o.reason_code && (!o.awb || o.awb === awb)) return o;
+  for (const v of Object.values(o)) { const found = findNdr(v, awb); if (found) return found; }
+  return null;
+}
 function open(ndr, key) {
   const who = person(ndr);
   if (db.optouts[who] || db.optouts[ndr.awb]) return null;
@@ -29,8 +36,15 @@ if (process.env.ENABLE_EVAL === 'true') {
       const awb = String(raw || '').trim();
       if (!awb) return res.status(400).json({ error: 'AWB is empty' });
       const r = await tms.call(key, 'GET', `/v1/ndr?awb=${encodeURIComponent(awb)}`);
-      const ndr = (r.data || r.items || r.events || [r])[0];
-      if (!ndr) return res.status(404).json({ error: 'no NDR' });
+      let ndr = findNdr(r, awb);
+      if (!ndr) { // fall back to the shipment itself
+        try {
+          const shipment = await tms.call(key, 'GET', `/v1/shipments/${encodeURIComponent(awb)}`);
+          ndr = findNdr(shipment, awb) || shipment;
+        } catch (e) {
+          return res.status(404).json({ error: `no NDR (${e.message})` });
+        }
+      }
       const o = open({ ...ndr, awb }, key);
       res.json({ conversation_id: o?.id || null, messages: o ? [{ text: o.text }] : [] });
     } catch (e) { res.status(502).json({ error: e.message }); }
@@ -55,13 +69,15 @@ if (process.env.ENABLE_EVAL === 'true') {
     const text = String(req.body.text || '');
     log(chat, 'customer', text);
     if (db.optouts[chat.who]) return res.json({ messages: [] });
-    chat.replied = true;
+    chat.lastAt = Date.now();
+    chat.reminded = null;
     // STOP must work even while a human has the chat
     if (chat.human && !/^\s*(stop|unsubscribe)\b/i.test(text)) return res.json({ messages: [] });
     const before = chat.c.writes?.length || 0;
     let out;
     try { out = await agent.reply(chat.c, chat.key, text); }
     catch (e) { log(chat, 'system', e.message); out = 'Our system is busy. Please send that again.'; }
+    if (chat.c.handoff && !chat.human) { chat.human = true; log(chat, 'system', 'Handed to ops team'); }
     for (const w of (chat.c.writes || []).slice(before)) log(chat, 'tms', `write-back ok: ${w}`);
     if (chat.c.outcome) chat.closedAt ||= Date.now();
     if (chat.c.outcome === 'opt-out') db.optouts[chat.c.awb] = db.optouts[chat.who] = true;
@@ -72,8 +88,8 @@ if (process.env.ENABLE_EVAL === 'true') {
 // One reminder after an hour of silence, then hand to the ops team
 setInterval(() => {
   for (const chat of Object.values(db.chats)) {
-    if (chat.replied || chat.human) continue;
-    if (!chat.reminded && Date.now() - chat.created > 36e5) {
+    if (chat.human || chat.c.closed || db.optouts[chat.who]) continue;
+    if (!chat.reminded && Date.now() - (chat.lastAt || chat.created) > 36e5) {
       chat.reminded = Date.now();
       log(chat, 'reminder', 'Reminder: ' + chat.timeline[0].text);
     } else if (chat.reminded && Date.now() - chat.reminded > 36e5) {
