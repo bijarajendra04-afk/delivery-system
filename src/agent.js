@@ -1,5 +1,6 @@
 // Rule-based agent. Nothing is written until the customer says yes.
 const tms = require('./tms');
+const ai = require('./ai');
 const T = {
  en: { unreachable:'We could not deliver your order. When should we retry? (tomorrow / day after + morning / afternoon / evening)', address:'We could not find your address. Send: house & street, landmark, city, pincode', refused:'Your delivery was not accepted. Send a day and time to retry, PREPAID, or CANCEL.', confirm:'Please confirm (YES/NO): ', done:'Done, your request is saved.', again:'Sorry, I did not get that. ', stop:'You will not get more messages.', bye:'Understood. This chat is closed.', pin:'We cannot deliver to that pincode. Please send another.', abuse:'Sorry for the trouble. Closing this chat now.' },
  hi: { unreachable:'Aapka order deliver nahi ho paya. Dobara kab bhejein? (kal / parso + subah / dopahar / shaam)', address:'Address nahi mila. Bhejiye: ghar aur gali, landmark, city, pincode', refused:'Delivery accept nahi hui. Din aur time, PREPAID, ya CANCEL likhein.', confirm:'Confirm karein (YES/NO): ', done:'Ho gaya, request save ho gayi.', again:'Samajh nahi aaya. ', stop:'Ab message nahi aayenge.', bye:'Theek hai. Chat band hai.', pin:'Is pincode par delivery nahi hoti. Doosra bhejiye.', abuse:'Pareshani ke liye maafi. Chat band kar rahe hain.' },
@@ -29,12 +30,12 @@ function parseAddress(text) {
 }
 const ist = d => new Date(Date.now() + 5.5 * 36e5 + d * 864e5);
 function parseSlot(s) {
-  let days = /day after|parso|परसों|marunaal|மறுநாள்/.test(s) ? 2 : /tomorrow|\bkal\b|कल|naalai|nalai|நாளை/.test(s) ? 1 : null;
+  let days = /in (3|three) days|teen din|तीन दिन|3 நாள்/.test(s) ? 3 : /\btoday\b|\baaj\b|आज|இன்று/.test(s) ? 0 : /day after|parso|परसों|marunaal|மறுநாள்/.test(s) ? 2 : /tomorrow|\b(kal|kl|tmrw|tmr)\b|कल|naalai|nalai|நாளை/.test(s) ? 1 : null;
   const slot = /morning|subah|सुबह|kaalai|காலை/.test(s) ? 'morning' : /afternoon|dopahar|दोपहर|madhiyam|மதியம்/.test(s) ? 'afternoon' : /evening|shaam|\bsham\b|शाम|maalai|மாலை/.test(s) ? 'evening' : null;
   return { days, slot };
 }
 function toDate(days) {
-  if (ist(days).getUTCDay() === 0) days++; // no Sunday
+  if (ist(days).getUTCDay() === 0) days += days < 3 ? 1 : -1; // no Sunday, at most 3 days ahead
   return ist(days).toISOString().slice(0, 10);
 }
 // [ask for the time, ask for the day]
@@ -52,7 +53,7 @@ function start(ndr) {
   const lang = langOf(ndr.language || '');
   return { c: { awb: ndr.awb, city: ndr.address?.city || ndr.city || '', type, lang, pending: null, closed: false, outcome: null }, text: T[lang][type] };
 }
-async function reply(c, key, text) {
+async function reply(c, key, text, aiUsed = false) {
   c.lang = detect(text, c.lang);
   const s = text.toLowerCase().trim(), t = T[c.lang], url = `/v1/shipments/${c.awb}`;
   const write = async (action, body) => {
@@ -65,7 +66,12 @@ async function reply(c, key, text) {
   if (/\b(idiots?|stupid|useless|fuck\w*|chutiya|bakwas|pagal|bekaar|asshole|bastard|bitch|moron|madarchod|bhenchod|bsdk|gandu|kamina|kamine|harami|saala|loosu|muttal)\b|मादरचोद|भेनचोद|कमीन|हरामी|गधे|முட்டாள்|நாயே|go to hell|worst company|बेकार|परेशान मत|பயனற்ற|தொல்லை/.test(s)) { c.closed = true; c.outcome = 'abuse'; return t.abuse; }
   if (/discount|refund|छूट|रिफ़ंड|தள்ளுபடி/.test(s)) return t.nopromise + t[c.type];
   if (c.pending && /^(yes|y|haan|ha|ok|okay|aama|हाँ|हां|ஆம்)([\s,.!]|$)/.test(s)) {
-    await write(c.pending.action, c.pending.body);
+    try { await write(c.pending.action, c.pending.body); }
+    catch (e) {
+      // The TMS refused the address: ask for another pincode
+      if (c.pending.action === 'address' && /TMS 4/.test(e.message)) { c.pending = null; return t.pin; }
+      throw e;
+    }
     c.closed = true; c.outcome = c.pending.action; c.pending = null; return t.done;
   }
   if (c.pending && /^(no|nahi|illai|नहीं|இல்லை)([\s,.!]|$)/.test(s)) { c.pending = null; c.when = null; return t[c.type]; }
@@ -78,21 +84,41 @@ async function reply(c, key, text) {
     if (c.draft && pin) {
       c.pending = null;
       if (!/^[1-9]\d{5}$/.test(pin)) return t.pin;
-      const p = await tms.call(key, 'GET', `/v1/pincodes/${pin}`);
+      let p;
+      try { p = await tms.call(key, 'GET', `/v1/pincodes/${pin}`); }
+      catch (e) { if (/TMS 4/.test(e.message)) return t.pin; throw e; }
       if (p.serviceable === false) return t.pin;
       const body = { ...c.draft, city: c.city, pincode: pin };
       return ask('address', body, `${body.line1}, ${body.landmark}, ${body.city} - ${pin}`);
     }
   }
   const found = c.type !== 'address' && parseSlot(s);
-  if (found && (found.days || found.slot)) {
+  if (found && (found.days !== null || found.slot)) {
     // Keep what was said earlier, so we only ask for the missing half
-    c.when = { days: found.days || c.when?.days, slot: found.slot || c.when?.slot };
+    c.when = { days: found.days ?? c.when?.days ?? null, slot: found.slot || c.when?.slot };
     c.pending = null;
+    // Only half understood in a longer message: let the AI look for the other half
+    if ((!c.when.slot || c.when.days === null) && !aiUsed && /\S\s+\S/.test(s)) {
+      const answer = await ai.understand(text);
+      if (answer) { c.aiCalls = (c.aiCalls || 0) + 1; c.aiTokens = (c.aiTokens || 0) + answer.tokens; }
+      const words = answer?.intent === 'reschedule' && ai.canonical(answer);
+      if (words) return reply(c, key, words, true);
+    }
     if (!c.when.slot) return ASK[c.lang][0];
-    if (!c.when.days) return ASK[c.lang][1];
+    if (c.when.days === null) return ASK[c.lang][1];
     const date = toDate(c.when.days), slot = c.when.slot;
+    // A slot that has already passed today cannot be booked
+    if (date === toDate(0) && ist(0).getUTCHours() >= { morning: 12, afternoon: 17, evening: 21 }[slot]) {
+      c.when = null; return t.again + t[c.type];
+    }
     return ask('reattempt', { date, slot, note: 'via chat' }, `${date}, ${slot}`);
+  }
+  // Rules did not understand: ask the AI (never with address details)
+  if (!aiUsed && !(c.type === 'address' && /[\d,]/.test(text))) {
+    const answer = await ai.understand(text);
+    if (answer) { c.aiCalls = (c.aiCalls || 0) + 1; c.aiTokens = (c.aiTokens || 0) + answer.tokens; }
+    const words = answer && ai.canonical(answer);
+    if (words) return reply(c, key, words, true);
   }
   return t.again + t[c.type];
 }

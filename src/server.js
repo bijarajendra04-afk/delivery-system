@@ -8,11 +8,17 @@ const app = express();
 app.use(express.json());
 app.use(express.static('public'));
 
+// One ID per customer, without storing the phone number
+const person = ndr => {
+  const phone = ndr.customer?.phone || ndr.customer_phone || ndr.phone;
+  return phone ? crypto.createHash('sha256').update(String(phone)).digest('hex') : ndr.awb;
+};
 function open(ndr, key) {
-  if (db.optouts[ndr.awb]) return null;
+  const who = person(ndr);
+  if (db.optouts[who] || db.optouts[ndr.awb]) return null;
   const { c, text } = agent.start(ndr);
   const id = crypto.randomUUID();
-  const chat = db.chats[id] = { c, key, created: Date.now(), timeline: [] };
+  const chat = db.chats[id] = { c, key, who, created: Date.now(), timeline: [] };
   log(chat, 'agent', text);
   return { id, text };
 }
@@ -45,6 +51,7 @@ if (process.env.ENABLE_EVAL === 'true') {
     if (!chat) return res.status(404).json({ error: 'unknown conversation' });
     const text = String(req.body.text || '');
     log(chat, 'customer', text);
+    if (db.optouts[chat.who]) return res.json({ messages: [] });
     chat.replied = true;
     // STOP must work even while a human has the chat
     if (chat.human && !/^\s*(stop|unsubscribe)\b/i.test(text)) return res.json({ messages: [] });
@@ -54,7 +61,7 @@ if (process.env.ENABLE_EVAL === 'true') {
     catch (e) { log(chat, 'system', e.message); out = 'Our system is busy. Please send that again.'; }
     for (const w of (chat.c.writes || []).slice(before)) log(chat, 'tms', `write-back ok: ${w}`);
     if (chat.c.outcome) chat.closedAt ||= Date.now();
-    if (chat.c.outcome === 'opt-out') db.optouts[chat.c.awb] = true;
+    if (chat.c.outcome === 'opt-out') db.optouts[chat.c.awb] = db.optouts[chat.who] = true;
     log(chat, 'agent', out);
     res.json({ messages: [{ text: out }] });
   });
