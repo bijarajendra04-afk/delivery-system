@@ -122,6 +122,7 @@ async function startPolling() {
 require('./ops')(app);
 // Load saved chats before accepting requests
 ready.then(() => {
-  app.listen(process.env.PORT || 3000, () => console.log('running'));
+    app.listen(process.env.PORT || 3000, () => console.log('running',
+    process.env.MONGODB_URI ? 'with MongoDB at ' + new URL(process.env.MONGODB_URI).host : 'with FILE storage'));
   startPolling();
 }).catch(e => { console.log('database connection failed', e.message); process.exit(1); });
