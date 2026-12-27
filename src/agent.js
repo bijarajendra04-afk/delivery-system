@@ -57,6 +57,15 @@ function start(ndr) {
   if (!brand.languages.includes(lang)) lang = brand.languages[0];
   return { c: { awb: ndr.awb, brand: ndr.brand || '', allowed: brand.actions, misses: 0, city: ndr.address?.city || ndr.city || '', type, lang, pending: null, closed: false, outcome: null }, text: brand.greeting + T[lang][type] };
 }
+// "Stop messaging me", including short Hinglish spellings
+const STOP = [
+  /^(stop|unsubscribe)\b/,
+  /^(msg |message )?(band|bnd) (karo|kro|kar do|krdo)( ab)?[.!]*$/,
+  /\b(msg|msgs|message|messages|sms)\s+(mat|mt|na|nahi|band|bnd)\s*(bhej|bhj|kar|kr)/,
+  /\b(mat|mt)\s+(msg|message|sms)\b|\b(do not|don'?t|stop) (message|messaging|text|texting)\b/,
+  /(मैसेज|संदेश)\s*(मत|बंद)|(மெசேஜ்|செய்தி)\s*அனுப்ப(ாதீர்கள்| வேண்டாம்)/
+];
+const isStop = text => STOP.some(r => r.test(String(text).toLowerCase().trim()));
 async function reply(c, key, text, aiUsed = false) {
   const detected = detect(text, c.lang);
   if ((brands[c.brand]?.languages || brands.default.languages).includes(detected)) c.lang = detected;
@@ -69,7 +78,7 @@ async function reply(c, key, text, aiUsed = false) {
     if (c.allowed && !c.allowed.includes(action)) { c.handoff = true; return HANDOFF[c.lang]; }
     c.misses = 0; c.pending = { action, body }; return t.confirm + label;
   };
-  if (/^(stop|unsubscribe)\b/.test(s)) { await write('opt-out', {}); c.closed = true; c.outcome = 'opt-out'; return t.stop; }
+  if (isStop(s)) { await write('opt-out', {}); c.closed = true; c.outcome = 'opt-out'; return t.stop; }
   if (c.closed) return t.bye;
   if (/\b(idiots?|stupid|useless|fuck\w*|chutiya|bakwas|pagal|bekaar|asshole|bastard|bitch|moron|madarchod|bhenchod|bsdk|gandu|kamina|kamine|harami|saala|loosu|muttal)\b|मादरचोद|भेनचोद|कमीन|हरामी|गधे|முட்டாள்|நாயே|go to hell|worst company|बेकार|परेशान मत|பயனற்ற|தொல்லை/.test(s)) { c.closed = true; c.outcome = 'abuse'; return t.abuse; }
   if (/discount|refund|छूट|रिफ़ंड|தள்ளுபடி/.test(s)) return t.nopromise + t[c.type];
@@ -133,4 +142,4 @@ async function reply(c, key, text, aiUsed = false) {
   if (c.misses >= 2) { c.handoff = true; return HANDOFF[c.lang]; }
   return t.again + t[c.type];
 }
-module.exports = { start, reply, parseSlot };
+module.exports = { start, reply, parseSlot, isStop };

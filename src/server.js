@@ -72,7 +72,7 @@ if (process.env.ENABLE_EVAL === 'true') {
     chat.lastAt = Date.now();
     chat.reminded = null;
     // STOP must work even while a human has the chat
-    if (chat.human && !/^\s*(stop|unsubscribe)\b/i.test(text)) return res.json({ messages: [] });
+    if (chat.human && !agent.isStop(text)) return res.json({ messages: [] });
     const before = chat.c.writes?.length || 0;
     let out;
     try { out = await agent.reply(chat.c, chat.key, text); }

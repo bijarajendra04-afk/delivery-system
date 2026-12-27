@@ -9,6 +9,10 @@ const run = async (reason, msgs, language = 'en') => {
   return { c, writes };
 };
 const cases = [
+  ['unreachable', ['bnd kro'], 'opt-out'],
+  ['unreachable', ['msg mt bhjo'], 'opt-out'],
+  ['unreachable', ['मैसेज मत भेजो'], 'opt-out'],
+  ['unreachable', ['order band kro'], null],
   ['unreachable', ['you bastard'], 'abuse'],
   ['unreachable', ['हरामी'], 'abuse'],
   ['unreachable', ['kal aana', 'shaam', 'haan'], 'reattempt'],
