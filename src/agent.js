@@ -2,6 +2,7 @@
 const tms = require('./tms');
 const ai = require('./ai');
 const brands = require('../config/brands.json');
+const REFUSED = { en:'We could not make that change. I am passing this chat to our support team.', hi:'Yeh badlav nahi ho paya. Aapki chat support team ko de rahe hain.', ta:'Indha maatram seyya mudiyavillai. Support team-ku anuppugirom.', hiD:'यह बदलाव नहीं हो पाया। आपकी चैट सपोर्ट टीम को दे रहे हैं।', taS:'இந்த மாற்றத்தைச் செய்ய முடியவில்லை. உதவிக் குழுவிடம் ஒப்படைக்கிறோம்.' };
 const HANDOFF = { en:'I am passing this chat to our support team.', hi:'Aapki chat support team ko de rahe hain.', ta:'Ungal chat-ai support team-ku anuppugirom.', hiD:'आपकी चैट सपोर्ट टीम को दे रहे हैं।', taS:'உங்கள் உரையாடலை உதவிக் குழுவிடம் ஒப்படைக்கிறோம்.' };
 const T = {
  en: { unreachable:'We could not deliver your order. When should we retry? (tomorrow / day after + morning / afternoon / evening)', address:'We could not find your address. Send: house & street, landmark, city, pincode', refused:'Your delivery was not accepted. Send a day and time to retry, PREPAID, or CANCEL.', confirm:'Please confirm (YES/NO): ', done:'Done, your request is saved.', again:'Sorry, I did not get that. ', stop:'You will not get more messages.', bye:'Understood. This chat is closed.', pin:'We cannot deliver to that pincode. Please send another.', abuse:'Sorry for the trouble. Closing this chat now.' },
@@ -86,8 +87,12 @@ async function reply(c, key, text, aiUsed = false) {
     try { await write(c.pending.action, c.pending.body); }
     catch (e) {
       // The TMS refused the address: ask for another pincode
-      if (c.pending.action === 'address' && /TMS 4/.test(e.message)) { c.pending = null; return t.pin; }
-      throw e;
+      if (!/TMS 4/.test(e.message)) throw e; // temporary: the customer can send yes again
+      const action = c.pending.action;
+      c.pending = null;
+      if (action === 'address' && /TMS (400|422)/.test(e.message)) return t.pin;
+      c.handoff = true; c.refusal = e.message;
+      return REFUSED[c.lang];
     }
     c.closed = true; c.outcome = c.pending.action; c.pending = null; return t.done;
   }

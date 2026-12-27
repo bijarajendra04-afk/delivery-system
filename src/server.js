@@ -77,7 +77,7 @@ if (process.env.ENABLE_EVAL === 'true') {
     let out;
     try { out = await agent.reply(chat.c, chat.key, text); }
     catch (e) { log(chat, 'system', e.message); out = 'Our system is busy. Please send that again.'; }
-    if (chat.c.handoff && !chat.human) { chat.human = true; log(chat, 'system', 'Handed to ops team'); }
+    if (chat.c.handoff && !chat.human) { chat.human = true; log(chat, 'system', `Handed to ops team${chat.c.refusal ? ': ' + chat.c.refusal : ''}`); }
     for (const w of (chat.c.writes || []).slice(before)) log(chat, 'tms', `write-back ok: ${w}`);
     if (chat.c.outcome) chat.closedAt ||= Date.now();
     if (chat.c.outcome === 'opt-out') db.optouts[chat.c.awb] = db.optouts[chat.who] = true;
@@ -120,9 +120,9 @@ async function startPolling() {
   poll();
 }
 require('./ops')(app);
+require('./voice')(app);
 // Load saved chats before accepting requests
 ready.then(() => {
-    app.listen(process.env.PORT || 3000, () => console.log('running',
-    process.env.MONGODB_URI ? 'with MongoDB at ' + new URL(process.env.MONGODB_URI).host : 'with FILE storage'));
+  app.listen(process.env.PORT || 3000, () => console.log('running'));
   startPolling();
 }).catch(e => { console.log('database connection failed', e.message); process.exit(1); });
