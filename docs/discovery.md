@@ -40,7 +40,7 @@ Real WhatsApp integration (a web chat stands in), refunds, discounts, voice call
 | TMS errors and 30/min limit | Retries with backoff, spaced calls | Many chats will queue |
 | Message misunderstood | AI fallback, human takeover | Handed to the desk after two misses; no push alert |
 | Personal data reaching AI | Phone, pincode and common address formats masked | Names and unusual addresses may pass |
-| Data loss | Saved to a file | Free hosting can erase it; needs a database |
+| Data loss | MongoDB when configured | File fallback can be erased on free hosting |
 
 ## Week 1 of a real rollout
 Contact and reply rate, wrong bookings (checked by sampling chats), share handed to the desk, STOP rate, re-attempt success, time to resolve.

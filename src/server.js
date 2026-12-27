@@ -3,7 +3,7 @@ const express = require('express');
 const crypto = require('crypto');
 const tms = require('./tms');
 const agent = require('./agent');
-const { db, save, log } = require('./store');
+const { db, save, log, ready } = require('./store');
 const app = express();
 app.use(express.json());
 app.use(express.static('public'));
@@ -25,7 +25,7 @@ function open(ndr, key) {
   if (db.optouts[who] || db.optouts[ndr.awb]) return null;
   const { c, text } = agent.start(ndr);
   const id = crypto.randomUUID();
-  const chat = db.chats[id] = { c, key, who, created: Date.now(), timeline: [] };
+  const chat = db.chats[id] = { c, key, who, auto: key === process.env.POLL_KEY, created: Date.now(), timeline: [] };
   log(chat, 'agent', text);
   return { id, text };
 }
@@ -99,12 +99,20 @@ setInterval(() => {
   }
 }, 60000);
 // Pick up new failures automatically
-if (process.env.POLL_KEY) {
+async function startPolling() {
+  if (!process.env.POLL_KEY) return;
   const poll = async () => {
     try {
       const seen = new Set(Object.values(db.chats).map(x => x.c.awb));
-      for (const n of await tms.allNdr(process.env.POLL_KEY))
-        if (!seen.has(n.awb)) { seen.add(n.awb); open(n, process.env.POLL_KEY); }
+      // POLL_LIMIT caps automatic chats so a demo server is not flooded
+      let room = +(process.env.POLL_LIMIT || 25) - Object.values(db.chats).filter(x => x.auto).length;
+      const fresh = n => !seen.has(n.awb);
+      const list = room > 0 ? await tms.allNdr(process.env.POLL_KEY, all => all.filter(fresh).length >= room) : [];
+      for (const n of list) {
+        if (room <= 0 || !fresh(n)) continue;
+        seen.add(n.awb);
+        if (open(n, process.env.POLL_KEY)) room--;
+      }
       save();
     } catch (e) { console.log('poll failed', e.message); }
     setTimeout(poll, 300000);
@@ -112,4 +120,8 @@ if (process.env.POLL_KEY) {
   poll();
 }
 require('./ops')(app);
-app.listen(process.env.PORT || 3000, () => console.log('running'));
+// Load saved chats before accepting requests
+ready.then(() => {
+  app.listen(process.env.PORT || 3000, () => console.log('running'));
+  startPolling();
+}).catch(e => { console.log('database connection failed', e.message); process.exit(1); });

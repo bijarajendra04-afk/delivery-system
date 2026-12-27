@@ -25,12 +25,12 @@ async function call(key, method, path, body) {
   throw new Error('TMS unavailable');
 }
 
-async function allNdr(key) { // follows pagination
+async function allNdr(key, enough = () => false) { // follows pagination
   const out = [];
   for (let page = 1; page; ) {
     const r = await call(key, 'GET', `/v1/ndr?status=open&page=${page}&per_page=50`);
     out.push(...(r.data || r.items || r.events || []));
-    page = r.next_page;
+    page = enough(out) ? null : r.next_page;
   }
   return out;
 }
